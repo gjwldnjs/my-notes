@@ -89,6 +89,7 @@ const WD = ['일', '월', '화', '수', '목', '금', '토'];
 // 앱(calendar.js)과 같은 규칙으로 반복·여러 날 일정 펼치기
 function startsOn(ev, s, sk) {
   if (sk < ev.date || (ev.skip || []).includes(sk)) return false;
+  if (ev.until && ev.repeat && ev.repeat !== 'none' && sk > ev.until) return false; // 반복 끝난 뒤
   const o = parseKey(ev.date);
   switch (ev.repeat) {
     case 'daily': return true;

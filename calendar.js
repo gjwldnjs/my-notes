@@ -16,6 +16,7 @@ const dayDiff = (a, b) => Math.round((parseKey(b) - parseKey(a)) / 86400000);
 // 일정 하나가 s(시작일)에 시작하는 회차가 있는지
 function startsOn(ev, s, sk) {
   if (sk < ev.date || (ev.skip || []).includes(sk)) return false;
+  if (ev.until && ev.repeat && ev.repeat !== 'none' && sk > ev.until) return false; // 반복 끝난 뒤
   const o = parseKey(ev.date);
   switch (ev.repeat) {
     case 'daily': return true;
@@ -224,11 +225,13 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
     const ev = o.ev;
     const repeat = ev.repeat && ev.repeat !== 'none';
     const range = ev.end ? `${ev.date.slice(5).replace('-', '/')}~${ev.end.slice(5).replace('-', '/')}` : '';
+    const md = (k) => k.slice(0, 4) === ymd(new Date()).slice(0, 4) ? `${+k.slice(5, 7)}/${+k.slice(8)}` : `${k.slice(0, 4)}/${+k.slice(5, 7)}/${+k.slice(8)}`;
+    const repText = repeat ? REPEAT[ev.repeat] + (ev.until ? ` (${md(ev.until)}까지)` : '') : '';
     const li = h('li', { class: `ev-row c-${ev.color || 'green'}` },
       h('span', { class: 'bar' }),
       h('div', { class: 'grow' },
         h('div', { class: 'ev-title' }, ev.time ? h('span', { class: 'ev-time' }, ev.time) : null, ev.title || '(제목 없음)'),
-        (repeat || range || ev.memo || ev.gRule) ? h('div', { class: 'small muted' }, [repeat ? REPEAT[ev.repeat] : '', ev.gRule ? '구글의 특별한 반복 일정 (앱에는 첫 회만 보여요)' : '', range, ev.memo || ''].filter(Boolean).join(' · ')) : null),
+        (repeat || range || ev.memo || ev.gRule) ? h('div', { class: 'small muted' }, [repText, ev.gRule ? '구글의 특별한 반복 일정 (앱에는 첫 회만 보여요)' : '', range, ev.memo || ''].filter(Boolean).join(' · ')) : null),
       iconBtn('edit', '고치기', () => { editing = { id: ev.id }; confirmDel = null; paint(); }),
       iconBtn('trash', '삭제', () => {
         if (repeat) { confirmDel = ev.id; paint(); return; }
@@ -240,13 +243,18 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
       h('div', { class: 'row' },
         h('span', { class: 'small' }, '반복 일정이에요.'),
         h('button', { type: 'button', class: 'btn sm', onclick: () => { save((d) => { const e = d.events.find((x) => x.id === ev.id); e.skip = [...new Set([...(e.skip || []), o.startKey])]; e.mt = Date.now(); }); confirmDel = null; paint(); } }, '이 날만 삭제'),
+        o.startKey > ev.date ? h('button', { type: 'button', class: 'btn sm', onclick: () => {
+          // 이날부터 뒤는 모두 지우기 = 반복을 전날에서 끝내기
+          save((d) => { const e = d.events.find((x) => x.id === ev.id); e.until = ymd(addDays(parseKey(o.startKey), -1)); e.mt = Date.now(); });
+          confirmDel = null; paint();
+        } }, '이날부터 삭제') : null,
         h('button', { type: 'button', class: 'btn sm danger', onclick: () => { save((d) => remove(d, ev.id)); confirmDel = null; paint(); } }, '전체 삭제'),
         h('button', { type: 'button', class: 'btn sm', onclick: () => { confirmDel = null; paint(); } }, '취소')));
   }
 
   function evForm(key) {
     const ev = editing.id ? events().find((e) => e.id === editing.id) : null;
-    const v = { title: '', date: key, end: '', time: '', repeat: 'none', color: 'green', memo: '', ...(ev || {}) };
+    const v = { title: '', date: key, end: '', time: '', repeat: 'none', until: '', color: 'green', memo: '', ...(ev || {}) };
     const title = h('input', { class: 'in', placeholder: '일정 이름 (예: 회의 18시반)', value: v.title });
     const date = h('input', { class: 'in', type: 'date', value: v.date });
     const end = h('input', { class: 'in', type: 'date', value: v.end || '' });
@@ -278,6 +286,14 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
     };
     title.addEventListener('input', scanTitle);
     const rep = h('select', { class: 'in' }, Object.entries(REPEAT).map(([k, l]) => h('option', { value: k, selected: k === v.repeat || null }, l)));
+    // 반복 끝: 고른 날까지 반복 (비우면 계속). 반복을 고를 때만 보인다
+    const until = h('input', { class: 'in', type: 'date', value: v.until || '', min: v.date });
+    const untilClear = h('button', { type: 'button', class: 'btn sm', onclick: () => { until.value = ''; } }, '계속 반복');
+    const untilRow = h('label', { class: 'until-row' }, h('span', {}, '언제까지 반복 (비우면 계속)'), h('div', { class: 'until-box' }, until, untilClear));
+    const syncUntil = () => { untilRow.hidden = rep.value === 'none'; until.min = date.value; };
+    rep.addEventListener('change', syncUntil);
+    date.addEventListener('change', syncUntil);
+    syncUntil();
     let color = v.color;
     const sw = h('div', { class: 'swatches' }, COLORS.map((c) => h('button', {
       type: 'button', class: `sw c-${c} ${c === color ? 'on' : ''}`, title: COLOR_NAME[c], 'aria-label': COLOR_NAME[c],
@@ -289,7 +305,8 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
       const t = (fromTitle ? fromTitle.rest : title.value).trim();
       if (!t) { title.focus(); return; }
       if (!date.value) { date.focus(); return; }
-      const rec = { title: t, date: date.value, end: end.value && end.value > date.value ? end.value : '', time: time.value, repeat: rep.value, color, memo: memo.value.trim(), mt: Date.now() };
+      if (rep.value !== 'none' && until.value && until.value < date.value) { until.focus(); return; }
+      const rec = { title: t, date: date.value, end: end.value && end.value > date.value ? end.value : '', time: time.value, repeat: rep.value, until: rep.value !== 'none' ? until.value : '', color, memo: memo.value.trim(), mt: Date.now() };
       if (ev && rec.repeat !== 'none') rec.gRule = null; // 앱에서 반복을 새로 고르면 구글의 원래 규칙 대신 이것으로
       save((d) => {
         const cur = ev && d.events.find((e) => e.id === ev.id);
@@ -305,6 +322,7 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
       title, hint,
       h('div', { class: 'row2' }, h('label', {}, h('span', {}, '날짜'), date), h('label', {}, h('span', {}, '끝나는 날 (여러 날일 때)'), end)),
       h('div', { class: 'row2' }, h('label', {}, h('span', {}, '시간 (선택)'), timeBox), h('label', {}, h('span', {}, '반복'), rep)),
+      untilRow,
       sw,
       memo,
       ev && ev.repeat !== 'none' ? h('p', { class: 'small muted' }, '반복 일정을 고치면 모든 회차가 함께 바뀌어요.') : null,

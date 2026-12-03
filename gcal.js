@@ -110,15 +110,19 @@ function stripHtml(s) {
 
 // 구글 반복 규칙 → 앱 반복. 앱이 못 따라 하는 규칙(격주, 몇 번만, 여러 요일 등)은 ok:false
 function parseRule(rec) {
-  let repeat = 'none', ok = true;
+  let repeat = 'none', ok = true, until = '', count = 0;
   const skip = [];
   for (const line of rec || []) {
     if (line.startsWith('RRULE:')) {
       const p = Object.fromEntries(line.slice(6).split(';').map((x) => x.split('=')));
       const f = { DAILY: 'daily', WEEKLY: 'weekly', MONTHLY: 'monthly', YEARLY: 'yearly' }[p.FREQ];
-      const extra = Object.keys(p).filter((k) => !['FREQ', 'WKST', 'BYDAY', 'BYMONTHDAY', 'BYMONTH'].includes(k) && !(k === 'INTERVAL' && p[k] === '1'));
+      const extra = Object.keys(p).filter((k) => !['FREQ', 'WKST', 'BYDAY', 'BYMONTHDAY', 'BYMONTH', 'UNTIL', 'COUNT'].includes(k) && !(k === 'INTERVAL' && p[k] === '1'));
       if (!f || extra.length || (p.BYDAY && (p.BYDAY.includes(',') || /\d/.test(p.BYDAY)))) ok = false;
       else repeat = f;
+      // 언제까지: UNTIL(날짜, 또는 세계 표준시 시각) / COUNT(몇 번)
+      const u = (p.UNTIL || '').match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
+      if (u) until = u[7] ? ymd(new Date(Date.UTC(+u[1], u[2] - 1, +u[3], +u[4], +u[5], +u[6]))) : `${u[1]}-${u[2]}-${u[3]}`;
+      if (p.COUNT) count = Math.max(1, parseInt(p.COUNT, 10) || 1);
     } else if (line.startsWith('EXDATE')) {
       for (const v of (line.split(':')[1] || '').split(',')) {
         const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
@@ -127,7 +131,20 @@ function parseRule(rec) {
       }
     } else ok = false;
   }
-  return { repeat, skip, ok };
+  return { repeat, skip, ok, until, count };
+}
+// 반복 n번째 회차의 날짜 (매달 31일처럼 없는 달은 건너뛴다: 구글과 같은 셈)
+function nthDate(start, repeat, n) {
+  const o = parseKey(start);
+  if (repeat === 'daily') return ymd(new Date(o.getFullYear(), o.getMonth(), o.getDate() + (n - 1)));
+  if (repeat === 'weekly') return ymd(new Date(o.getFullYear(), o.getMonth(), o.getDate() + 7 * (n - 1)));
+  let left = n, i = 0, d = o;
+  while (left > 0 && i < 5000) {
+    d = repeat === 'monthly' ? new Date(o.getFullYear(), o.getMonth() + i, o.getDate()) : new Date(o.getFullYear() + i, o.getMonth(), o.getDate());
+    if (d.getDate() === o.getDate()) left--;
+    i++;
+  }
+  return ymd(d);
 }
 
 // 구글 일정 → 앱 일정의 내용 부분
@@ -148,6 +165,7 @@ function fromG(g) {
   }
   const r = parseRule(g.recurrence);
   out.repeat = r.ok ? r.repeat : 'none';
+  out.until = r.ok && r.repeat !== 'none' ? (r.count ? nthDate(out.date, r.repeat, r.count) : r.until) : '';
   out.gRule = r.ok ? null : (g.recurrence || null); // 앱이 못 따라 하는 반복은 원래 규칙을 그대로 보관
   out.skip = r.skip;
   return out;
@@ -170,7 +188,13 @@ function toG(ev) {
   }
   const freq = { daily: 'DAILY', weekly: 'WEEKLY', monthly: 'MONTHLY', yearly: 'YEARLY' }[ev.repeat];
   if (freq) {
-    g.recurrence = [`RRULE:FREQ=${freq}`];
+    // 언제까지: 종일 일정은 날짜, 시간 일정은 그날 끝(23:59:59)을 세계 표준시로
+    let until = '';
+    if (ev.until) {
+      if (!ev.time) until = `;UNTIL=${compact(ev.until)}`;
+      else { const x = parseKey(ev.until); x.setHours(23, 59, 59); until = `;UNTIL=${x.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')}`; }
+    }
+    g.recurrence = [`RRULE:FREQ=${freq}${until}`];
     // 구글에서 그 회차만 옮긴 날(gEx)은 빼고 적는다: 적으면 구글이 옮긴 회차까지 지워 버린다
     const ex = (ev.skip || []).filter((k) => !(ev.gEx || []).includes(k));
     if (ex.length) g.recurrence.push(ev.time ? `EXDATE;TZID=${TZ}:${ex.map((k) => compact(k, ev.time)).join(',')}` : `EXDATE;VALUE=DATE:${ex.map((k) => compact(k)).join(',')}`);

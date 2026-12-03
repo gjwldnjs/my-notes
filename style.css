@@ -651,3 +651,8 @@ html, body { overscroll-behavior-x: none; }
 .ed-inner.slide-next { animation: slide-from-right .2s ease-out; }
 .ed-inner.slide-prev { animation: slide-from-left .2s ease-out; }
 @media (prefers-reduced-motion: reduce) { .ed-inner.slide-next, .ed-inner.slide-prev { animation: none; } }
+/* 반복 일정: 언제까지 */
+.ev-form .until-row[hidden] { display: none; }
+.until-box { display: flex; gap: 6px; align-items: center; }
+.until-box .in { flex: 1; min-width: 0; }
+.until-box .btn { white-space: nowrap; }
