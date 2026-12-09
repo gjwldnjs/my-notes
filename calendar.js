@@ -194,6 +194,28 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
     if (editing) root.querySelector('.ev-form .in')?.focus();
   }
 
+  // 휴대폰: 일정 입력 칸이 닫히면 그만큼 아래의 'O월 메모'가 올라와 화면이 메모 쪽으로 넘어간 것처럼 보인다.
+  // 저장·취소 뒤에는 그날 일정 칸 아래 끝이 화면 아래 끝에 오도록 맞춰 캘린더와 일정이 보이게 둔다 (키보드가 내려간 뒤 한 번 더)
+  function settle() {
+    if (!matchMedia('(max-width: 760px)').matches) return;
+    document.activeElement?.blur?.();
+    const fit = () => {
+      const panel = root.querySelector('.cal-day');
+      const sc = root.closest('#editor');
+      if (!panel || !sc) return;
+      const vv = window.visualViewport;
+      const s = sc.getBoundingClientRect(), r = panel.getBoundingClientRect();
+      const top = Math.max(s.top, vv ? vv.offsetTop : 0);
+      const bottom = Math.min(s.bottom, vv ? vv.offsetTop + vv.height : innerHeight);
+      // 일정 칸이 화면보다 길면 위쪽(날짜 제목)이 보이게
+      const dy = r.bottom - r.top > bottom - top ? r.top - top : r.bottom - bottom;
+      if (Math.abs(dy) > 1) sc.scrollTop += dy;
+    };
+    requestAnimationFrame(fit);
+    const vv = window.visualViewport;
+    if (vv) { vv.addEventListener('resize', fit); setTimeout(() => vv.removeEventListener('resize', fit), 1000); }
+  }
+
   function dayPanel() {
     const key = view.sel;
     const d = parseKey(key);
@@ -316,6 +338,7 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
       editing = null;
       calGoto(rec.date);
       paint();
+      settle();
     };
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
     return h('div', { class: 'ev-form' },
@@ -328,7 +351,7 @@ export function calEl(n, { openDaily, openSupp, onMonth }) {
       ev && ev.repeat !== 'none' ? h('p', { class: 'small muted' }, '반복 일정을 고치면 모든 회차가 함께 바뀌어요.') : null,
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'btn primary sm', onclick: submit }, ev ? '저장' : '추가'),
-        h('button', { type: 'button', class: 'btn sm', onclick: () => { editing = null; paint(); } }, '취소')));
+        h('button', { type: 'button', class: 'btn sm', onclick: () => { editing = null; paint(); settle(); } }, '취소')));
   }
 
   paint();
